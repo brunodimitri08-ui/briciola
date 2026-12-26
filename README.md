@@ -1,9 +1,9 @@
 # Briciola
 
-Diario delle calorie da telefono, in italiano. Fotografi il codice a barre di un prodotto e ottieni i valori nutrizionali; puoi anche cercare per nome o scrivere i valori a mano.
+Diario delle calorie da telefono, in italiano. Inquadri il codice a barre (o il QR con il codice del prodotto) e ottieni subito, senza scattare, i valori nutrizionali; puoi anche cercare per nome o scrivere i valori a mano.
 
 - Nessuna registrazione: il diario resta nel browser di chi la usa.
-- Le foto dei codici sono lette nel browser e non vengono inviate a nessuno.
+- Le immagini della fotocamera e le foto sono lette nel browser e non vengono inviate a nessuno.
 - Calorie e obiettivo sono stime, non un parere medico.
 
 ## Dati

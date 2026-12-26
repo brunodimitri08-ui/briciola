@@ -144,9 +144,9 @@ function diario() {
     dayBars(byMeal, t.kcal),
     h('div', { class: 'row apart' }, h('span', {}, `${eaten} mangiate`), h('span', { class: 'muted' }, `Obiettivo ${t.kcal}`)),
     h('div', { class: 'macros' }, macro('Proteine', 'protein', 'pranzo'), macro('Carboidrati', 'carbs', 'colazione'), macro('Grassi', 'fat', 'grassi')),
-    h('div', { class: 'shoot' }, btn('Fotografa', 'go', openPhoto), btn('Cerca', '', () => openSearch())),
+    h('div', { class: 'shoot' }, btn('Scansiona', 'go', openPhoto), btn('Cerca', '', () => openSearch())),
     !C.validProfile(S.profile) && h('p', { class: 'muted' }, '2000 calorie è un valore generico. ', btn('Calcola il mio obiettivo', 'ghost', () => go('profilo'))),
-    !list.length && h('p', { class: 'muted' }, sample ? 'Nessun alimento per questo giorno. Fotografa un codice a barre, un’etichetta o il piatto.' : 'Nessun alimento per questo giorno. Fotografa un codice a barre oppure cerca per nome.'),
+    !list.length && h('p', { class: 'muted' }, sample ? 'Nessun alimento per questo giorno. Fotografa un codice a barre, un’etichetta o il piatto.' : 'Nessun alimento per questo giorno. Scansiona un codice a barre oppure cerca per nome.'),
     ...C.MEALS.map(([m, label]) => {
       const items = list.filter((e) => e.meal === m).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
       return items.length > 0 && h('section', { class: 'meal', style: `--c:var(--${m})` }, h('header', {}, h('h3', {}, label), h('b', {}, `${Math.round(byMeal[m])} kcal`)),
@@ -213,33 +213,82 @@ function profilo() {
     h('small', {}, 'Peso'), chips([['perdere', 'Perdere'], ['mantenere', 'Mantenere'], ['aumentare', 'Aumentare']], p.goal, (v) => { p.goal = v; show(); }),
     out, btn('Salva obiettivo', 'go wide', (e) => { read(); if (!C.validProfile(p)) return toast('Controlla età (da 14 anni), peso e altezza.'); saveProfile({ ...p }); e.target.blur(); toast('Obiettivo salvato.'); }),
     h('p', { class: 'muted', style: 'margin-top:14px' }, h('small', {}, 'È una stima (formula di Mifflin-St Jeor), non un parere medico. In gravidanza, allattamento o con una patologia chiedi a un professionista.')),
-    h('p', {}, h('small', {}, 'Prodotti confezionati: ', h('a', { href: 'https://it.openfoodfacts.org' }, 'Open Food Facts'), ', dati compilati da volontari, licenza ODbL. In caso di dubbio vale l’etichetta. ', sample ? 'Piatti ed etichette sono letti da Claude con il tuo account; le foto non vengono salvate nel diario.' : 'Le foto dei codici sono lette nel tuo browser e non vengono inviate a nessuno.')),
+    h('p', {}, h('small', {}, 'Prodotti confezionati: ', h('a', { href: 'https://it.openfoodfacts.org' }, 'Open Food Facts'), ', dati compilati da volontari, licenza ODbL. In caso di dubbio vale l’etichetta. ', sample ? 'Piatti ed etichette sono letti da Claude con il tuo account; le foto non vengono salvate nel diario.' : 'Le immagini della fotocamera e le foto sono lette nel tuo browser e non vengono inviate a nessuno.')),
     wipe,
   ];
 }
 function go(tab) { document.activeElement?.blur(); S.tab = tab; render(); scrollTo(0, 0); }
 
 /* ================= pannelli ================= */
-const noCode = () => open('Non vedo un codice a barre', h('p', {}, 'Avvicinati, tieni il codice a fuoco ed evita i riflessi. Leggo solo i codici, non i piatti o le etichette.'), btn('Altra foto', 'go wide', openPhoto), btn('Scrivi il codice a barre', 'wide', () => openCode()), btn('Cerca per nome', 'wide', () => openSearch()), btn('Inserisci i valori a mano', 'wide', () => openManual()));
+const noCode = () => open('Non vedo un codice a barre', h('p', {}, 'Avvicinati, tieni il codice a fuoco ed evita i riflessi. Leggo solo i codici, non i piatti o le etichette.'), btn('Riprova', 'go wide', openPhoto), btn('Scrivi il codice a barre', 'wide', () => openCode()), btn('Cerca per nome', 'wide', () => openSearch()), btn('Inserisci i valori a mano', 'wide', () => openManual()));
 let pendingCode = null; // codice non trovato: il prossimo prodotto fotografato o scritto lo ricorda
 let job = null; // richiesta a Claude in corso, annullata se il pannello si chiude
 function open(title, ...kids) {
+  stopScan(); delete body.dataset.scan;
   $('sheet-title').textContent = title; body.replaceChildren(...kids.flat().filter(Boolean));
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
 }
-function tidy() { job?.abort(); job = null; pendingCode = null; handlePhoto.n = (handlePhoto.n ?? 0) + 1; body.replaceChildren(); }
+function tidy() { stopScan(); job?.abort(); job = null; pendingCode = null; handlePhoto.n = (handlePhoto.n ?? 0) + 1; body.replaceChildren(); }
 function close() { sheet.close(); tidy(); }
 // L'evento arriva in ritardo: se nel frattempo il pannello è stato riaperto non va svuotato.
 sheet.addEventListener('close', () => { if (!sheet.open) tidy(); });
 $('sheet-close').onclick = close;
 sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
 
-function openPhoto() {
-  open('Fotografa', h('p', { class: 'muted' }, sample ? 'Va bene il codice a barre, la tabella nutrizionale, la confezione o il piatto: capisco io cos’è. Per il codice, riempi l’inquadratura e tienilo a fuoco.' : 'Fotografa il codice a barre: riempi l’inquadratura e tienilo a fuoco. Piatti ed etichette non si leggono dalla foto: cercali per nome o scrivi i valori a mano.'),
-    btn('Scatta una foto', 'go wide', () => $('shot').click()), btn('Scegli dalla galleria', 'wide', () => $('pick').click()), btn('Scrivi il codice a barre', 'wide', () => openCode()));
+const known = async (code) => S.foods[code] ?? C.byCode(code);
+let scan = null; // fotocamera accesa: si spegne appena il pannello cambia, si chiude o la pagina va in secondo piano
+function stopScan() { scan?.abort(); scan = null; }
+const CAMERA_ERR = {
+  NotAllowedError: 'Briciola non ha il permesso di usare la fotocamera. Consentilo nelle impostazioni del browser per questo sito, oppure scatta una foto del codice.',
+  NotReadableError: 'La fotocamera è occupata da un’altra app. Chiudila e riprova, oppure scatta una foto del codice.',
+};
+async function openPhoto() {
+  const video = h('video', { playsinline: true, muted: true, autoplay: true, 'aria-label': 'Immagine della fotocamera' });
+  video.muted = true;
+  const light = btn('Luce', 'light', null, { hidden: true, 'aria-pressed': 'false' }), finder = h('div', { class: 'finder' }, video, h('i'), light);
+  const say = h('p', { class: 'muted', role: 'status' }, 'Accendo la fotocamera…');
+  const pick = (id) => () => { stopScan(); $(id).click(); };
+  open('Inquadra il codice', finder, say,
+    btn(sample ? 'Fotografa piatto o etichetta' : 'Scatta una foto', 'wide', pick('shot')), btn('Scegli dalla galleria', 'wide', pick('pick')), btn('Scrivi il codice a barre', 'wide', () => openCode()));
+  body.dataset.scan = '1';
+  const ctl = (scan = new AbortController()), { signal } = ctl;
+  let stream;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('camera');
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    const off = () => { stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; };
+    if (signal.aborted) return off();
+    signal.addEventListener('abort', off);
+    const track = stream.getVideoTracks()[0], can = track.getCapabilities?.() ?? {};
+    if (can.focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    if (can.torch) {
+      let on = false; light.hidden = false;
+      light.onclick = () => track.applyConstraints({ advanced: [{ torch: !on }] }).then(() => { on = !on; light.setAttribute('aria-pressed', String(on)); }).catch(() => toast('La luce non si accende.'));
+    }
+    video.srcObject = stream;
+    await video.play();
+  } catch (e) {
+    if (signal.aborted) return;
+    stopScan(); finder.remove();
+    say.className = 'note'; say.textContent = CAMERA_ERR[e?.name] ?? 'Qui non riesco ad accendere la fotocamera. Scatta una foto del codice oppure scrivilo.';
+    return;
+  }
+  const ready = 'Inquadra il codice a barre o il QR: lo leggo da solo, senza scattare.';
+  say.textContent = ready;
+  let back;
+  const code = await C.watch(video, signal, { known, onHint: () => {
+    say.textContent = 'Questo QR non indica quale prodotto è. Inquadra il codice a barre, quello a strisce.';
+    clearTimeout(back); back = setTimeout(() => { say.textContent = ready; }, 4000);
+  } });
+  clearTimeout(back);
+  if (!code) return;
+  navigator.vibrate?.(60);
+  lookup(code);
 }
 for (const id of ['shot', 'pick']) $(id).addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) handlePhoto(f); });
+for (const id of ['shot', 'pick']) $(id).addEventListener('cancel', () => resumeScan());
+function resumeScan() { if (sheet.open && body.dataset.scan && !scan && body.querySelector('.finder')) openPhoto(); }
 
 const waiting = (title, text, img) => open(title, img, h('p', { role: 'status' }, text), h('div', { class: 'wait' }, h('i')), btn('Annulla', 'wide', close));
 /** Chiede a Claude; restituisce null se il pannello è stato chiuso nel frattempo. */
@@ -259,7 +308,7 @@ async function handlePhoto(file) {
   const ticket = (handlePhoto.n = (handlePhoto.n ?? 0) + 1), stale = () => ticket !== handlePhoto.n || !sheet.open;
   waiting('Leggo la foto', 'Cerco un codice a barre…');
   try { canvas = await C.toCanvas(file); blob = await C.toJpeg(canvas); } catch { return !stale() && problem('Questa foto non si apre. Prova a scattarne un’altra.'); }
-  const code = await C.readBarcode(canvas);
+  const code = await C.readBarcode(canvas, known);
   if (stale()) return;
   if (code) return lookup(code);
   if (!sample) return noCode();
@@ -277,7 +326,7 @@ async function handlePhoto(file) {
     openFound('Cosa vedo nella foto', r, img());
   } catch (e) { if (!stale()) problem(e?.code === 'not_ready' ? 'La lettura delle foto funziona aprendo Briciola dentro Claude, con il tuo account.' : C.errText(e)); }
 }
-const problem = (text) => open('Non ci sono riuscito', h('p', {}, text), btn('Altra foto', 'go wide', openPhoto), btn('Cerca per nome', 'wide', () => openSearch()), btn('Inserisci i valori a mano', 'wide', () => openManual()));
+const problem = (text) => open('Non ci sono riuscito', h('p', {}, text), btn('Riprova', 'go wide', openPhoto), btn('Cerca per nome', 'wide', () => openSearch()), btn('Inserisci i valori a mano', 'wide', () => openManual()));
 
 function openCode() {
   pendingCode = null;
@@ -414,7 +463,7 @@ function openManual(f = {}, old) {
 
 /* ================= avvio ================= */
 $('tabs').addEventListener('click', (e) => e.target.dataset.tab && go(e.target.dataset.tab));
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return stopScan(); render(); resumeScan(); });
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({ tab: S.tab, day: S.day, range: S.range }));
 const start = (d) => { if (d?.tab) Object.assign(S, { tab: d.tab, day: d.day, range: d.range }); connect(); };
