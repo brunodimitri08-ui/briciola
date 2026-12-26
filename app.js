@@ -68,10 +68,17 @@ function putEntries(day, patch) {
   render();
 }
 function remember(food) {
-  if (!food.code) return;
-  S.foods[food.code] = food;
-  save(() => S.cloud.foods.doc(food.code).set(structuredClone(food)), 'foods', S.foods);
+  const key = food.code || food.own;
+  if (!key) return;
+  S.foods[key] = food;
+  save(() => S.cloud.foods.doc(key).set(structuredClone(food)), 'foods', S.foods);
 }
+function forget(key) {
+  delete S.foods[key];
+  save(() => S.cloud.foods.doc(key).delete(), 'foods', S.foods);
+}
+/** I prodotti aggiunti a mano, dal più recente. Quelli senza codice a barre hanno un nome interno in `own`. */
+const mine = () => Object.values(S.foods).filter((f) => f.source === 'manual').sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 function saveProfile(p) {
   S.profile = p;
   save(() => S.cloud.profile.set(p), 'profile', p);
@@ -220,7 +227,7 @@ function profilo() {
 function go(tab) { document.activeElement?.blur(); S.tab = tab; render(); scrollTo(0, 0); }
 
 /* ================= pannelli ================= */
-const noCode = () => open('Non vedo un codice a barre', h('p', {}, 'Avvicinati, tieni il codice a fuoco ed evita i riflessi. Leggo solo i codici, non i piatti o le etichette.'), btn('Riprova', 'go wide', openPhoto), btn('Scrivi il codice a barre', 'wide', () => openCode()), btn('Cerca per nome', 'wide', () => openSearch()), btn('Inserisci i valori a mano', 'wide', () => openManual()));
+const noCode = () => open('Non vedo un codice a barre', h('p', {}, 'Avvicinati, tieni il codice a fuoco ed evita i riflessi. Leggo solo i codici, non i piatti o le etichette.'), btn('Riprova', 'go wide', openPhoto), btn('Scrivi il codice a barre', 'wide', () => openCode()), btn('Cerca per nome', 'wide', () => openSearch()), btn('Aggiungi un prodotto a mano', 'wide', () => openManual()));
 let pendingCode = null; // codice non trovato: il prossimo prodotto fotografato o scritto lo ricorda
 let job = null; // richiesta a Claude in corso, annullata se il pannello si chiude
 function open(title, ...kids) {
@@ -250,7 +257,7 @@ async function openPhoto() {
   const say = h('p', { class: 'muted', role: 'status' }, 'Accendo la fotocamera…');
   const pick = (id) => () => { stopScan(); $(id).click(); };
   open('Inquadra il codice', finder, say,
-    btn(sample ? 'Fotografa piatto o etichetta' : 'Scatta una foto', 'wide', pick('shot')), btn('Scegli dalla galleria', 'wide', pick('pick')), btn('Scrivi il codice a barre', 'wide', () => openCode()));
+    btn(sample ? 'Fotografa piatto o etichetta' : 'Scatta una foto', 'wide', pick('shot')), btn('Scegli dalla galleria', 'wide', pick('pick')), btn('Scrivi il codice a barre', 'wide', () => openCode()), btn('Aggiungi un prodotto a mano', 'wide', () => openManual()));
   body.dataset.scan = '1';
   const ctl = (scan = new AbortController()), { signal } = ctl;
   let stream;
@@ -326,7 +333,7 @@ async function handlePhoto(file) {
     openFound('Cosa vedo nella foto', r, img());
   } catch (e) { if (!stale()) problem(e?.code === 'not_ready' ? 'La lettura delle foto funziona aprendo Briciola dentro Claude, con il tuo account.' : C.errText(e)); }
 }
-const problem = (text) => open('Non ci sono riuscito', h('p', {}, text), btn('Riprova', 'go wide', openPhoto), btn('Cerca per nome', 'wide', () => openSearch()), btn('Inserisci i valori a mano', 'wide', () => openManual()));
+const problem = (text) => open('Non ci sono riuscito', h('p', {}, text), btn('Riprova', 'go wide', openPhoto), btn('Cerca per nome', 'wide', () => openSearch()), btn('Aggiungi un prodotto a mano', 'wide', () => openManual()));
 
 function openCode() {
   pendingCode = null;
@@ -349,26 +356,31 @@ async function lookup(code) {
 }
 function notFound(code) {
   pendingCode = code;
-  open('Prodotto non in catalogo', h('p', {}, code.length === 13 && code[0] === '2' ? 'È un codice stampato dal negozio: cambia da un punto vendita all’altro, quindi non sta in nessun catalogo.' : `Il codice ${code} non è nel catalogo.`, sample ? ' Fotografa la tabella nutrizionale: la prossima volta lo riconoscerò.' : ' Copia i valori dall’etichetta: la prossima volta lo riconoscerò.'),
+  open('Prodotto non in catalogo', h('p', {}, code.length === 13 && code[0] === '2' ? 'È un codice stampato dal negozio: cambia da un punto vendita all’altro, quindi non sta in nessun catalogo.' : `Il codice ${code} non è nel catalogo.`, sample ? ' Fotografa la tabella nutrizionale: la prossima volta lo riconoscerò.' : ' Puoi aggiungerlo tu copiando i valori dall’etichetta: la prossima volta lo riconoscerò.'),
     sample && btn('Fotografa l’etichetta', 'go wide', () => $('shot').click()), limits?.webSearch && btn('Cerca il codice sul web', 'wide', () => webSearch(code)),
-    btn('Cerca per nome', 'wide', () => openSearch()), btn('Inserisci i valori a mano', sample ? 'wide' : 'go wide', () => openManual()));
+    btn('Aggiungi questo prodotto', sample ? 'wide' : 'go wide', () => openManual()), btn('Cerca per nome', 'wide', () => openSearch()));
 }
 
 function openSearch() {
   const out = h('div', { 'aria-live': 'polite' }); let n = 0, timer;
   const recent = [...new Map(Object.keys(S.days).sort().flatMap(entriesOf).map((e) => [e.name + e.brand, e])).values()].reverse().slice(0, 15);
-  const strip = ({ id, meal, amount, at, ...f }) => ({ ...f, portion: amount });
+  const own = mine(), names = new Set(own.map((f) => f.name + f.brand));
+  const strip = ({ id, meal, amount, at, ...f }) => ({ ...f, portion: amount ?? f.portion });
   const line = (f) => foodRow(f, f.per100.kcal, `${f.brand ? f.brand + ', ' : ''}per 100 ${f.unit}`, () => openFood(f));
-  const idle = () => out.replaceChildren(...(recent.length ? [h('h3', { style: 'margin:18px 0 6px' }, 'Recenti'), ...recent.map((e) => line(strip(e)))] : []), btn('Inserisci i valori a mano', 'wide', () => openManual()));
+  const others = recent.filter((e) => !names.has(e.name + e.brand));
+  const idle = () => out.replaceChildren(
+    ...(own.length ? [h('h3', { style: 'margin:18px 0 6px' }, 'I miei prodotti'), ...own.slice(0, 15).map((f) => line(strip(f)))] : []),
+    ...(others.length ? [h('h3', { style: 'margin:18px 0 6px' }, 'Recenti'), ...others.map((e) => line(strip(e)))] : []), btn('Aggiungi un prodotto a mano', 'wide', () => openManual()));
   const run = async () => {
     if (!$('q')) return;
     const q = $('q').value.trim(), my = ++n;
     if (q.length < 2) return idle();
     try {
-      const hits = await C.search(q);
+      const found = C.filter(own, q).map(strip), codes = new Set(found.map((f) => f.code).filter(Boolean));
+      const hits = [...found, ...(await C.search(q)).filter((f) => !codes.has(f.code))];
       if (my !== n) return;
       out.replaceChildren(...hits.map(line), !hits.length ? h('p', { class: 'muted', style: 'margin-top:16px' }, 'Nessun risultato nel catalogo.') : '',
-        limits?.webSearch ? btn(`Cerca «${q}» sul web`, 'wide', () => webSearch(q)) : '', btn('Inserisci i valori a mano', 'wide', () => openManual({ name: q })));
+        limits?.webSearch ? btn(`Cerca «${q}» sul web`, 'wide', () => webSearch(q)) : '', btn('Aggiungi un prodotto a mano', 'wide', () => openManual({ name: q })));
     } catch { if (my === n) out.replaceChildren(h('p', { class: 'note' }, 'Il catalogo non si è caricato. Controlla la connessione e riprova.')); }
   };
   open('Cerca un alimento', field('q', 'Nome o marca', '', { type: 'search', enterkeyhint: 'search', oninput: () => { clearTimeout(timer); timer = setTimeout(run, 180); } }), out);
@@ -408,19 +420,20 @@ function openFound(title, r, img, all = true) {
   update();
 }
 const newId = (i = 0) => 'e' + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 6);
-const entry = (f, meal, amount) => ({ name: f.name, brand: f.brand ?? '', unit: f.unit, source: f.source, per100: { ...f.per100 }, ...(f.code ? { code: f.code } : {}), meal, amount, at: Date.now() });
+const entry = (f, meal, amount) => ({ name: f.name, brand: f.brand ?? '', unit: f.unit, source: f.source, per100: { ...f.per100 }, ...(f.code ? { code: f.code } : f.own ? { own: f.own } : {}), meal, amount, at: Date.now() });
 const sourceList = (urls) => urls?.length > 0 && h('p', {}, h('small', {}, 'Fonti: ', urls.flatMap((u, i) => [i ? ', ' : '', h('a', { href: u, rel: 'noopener' }, new URL(u).hostname.replace('www.', ''))])));
 const SOURCE = { off: 'Dati di Open Food Facts', base: 'Valori medi indicativi', ai: 'Letto da Claude nella foto', web: 'Trovato da Claude sul web', manual: 'Inserito da te' };
 
 function openFood(f, { entry: old, img, note, sources } = {}) {
   let meal = old?.meal ?? C.mealNow();
+  const saved = S.foods[f.code || f.own]?.source === 'manual';
   const first = old?.amount ?? f.amount ?? f.portion ?? 100;
   const amount = h('input', { id: 'amount', inputmode: 'decimal', value: C.fmt(first) }), table = h('tbody'), head = h('th');
   const act = btn('', 'go wide', () => {
     const a = C.parseNum(amount.value);
     if (!(a > 0 && a <= 5000)) return toast('Scrivi una quantità tra 1 e 5000.');
     if (f.per100.kcal == null) return toast('Mancano le calorie: tocca «Correggi i valori».');
-    if (!old && f.code && f.source !== 'off') remember({ ...entry(f, meal, a), portion: a });
+    if (!old && (f.code || f.own) && f.source !== 'off') remember({ ...entry(f, meal, a), portion: a });
     putEntries(S.day, { [old?.id ?? newId()]: { ...entry(f, meal, a), at: old?.at ?? Date.now() } });
     pendingCode = null; close(); toast(old ? 'Modifica salvata.' : 'Aggiunto al diario.');
   });
@@ -440,25 +453,31 @@ function openFood(f, { entry: old, img, note, sources } = {}) {
     sizes.length > 1 && h('div', { class: 'chips' }, sizes.map(([v, l]) => btn(l, '', () => { amount.value = C.fmt(v); update(); }))),
     chips(C.MEALS, meal, (v) => { meal = v; }), act,
     h('table', { class: 'facts' }, h('thead', {}, h('tr', {}, h('th', {}, 'Valori nutrizionali'), h('th', {}, `100 ${f.unit}`), head)), table), sourceList(sources),
-    btn('Correggi i valori', 'wide', () => openManual({ ...f, amount: C.parseNum(amount.value) ?? first }, old && { ...old, meal })), old && btn('Togli dal diario', 'bad wide', () => { putEntries(S.day, { [old.id]: null }); close(); toast('Tolto dal diario.'); }));
+    btn('Correggi i valori', 'wide', () => openManual({ ...f, amount: C.parseNum(amount.value) ?? first }, old && { ...old, meal })), !old && saved && btn('Elimina dai miei prodotti', 'bad wide', () => { forget(f.code || f.own); close(); toast('Prodotto eliminato. Il diario resta com’è.'); }), old && btn('Togli dal diario', 'bad wide', () => { putEntries(S.day, { [old.id]: null }); close(); toast('Tolto dal diario.'); }));
   update();
 }
 
 function openManual(f = {}, old) {
-  const code = f.code ?? pendingCode, v = f.per100 ?? {}; let unit = f.unit ?? 'g';
+  const known = f.code ?? pendingCode, isNew = !f.per100, v = f.per100 ?? {}; let unit = f.unit ?? 'g';
   const err = h('p', { class: 'note', hidden: true });
-  open('Valori a mano', h('form', { onsubmit: (e) => {
+  open(isNew ? 'Aggiungi un prodotto' : 'Correggi i valori', h('form', { onsubmit: (e) => {
     e.preventDefault();
     const name = $('m-name').value.trim(), per100 = {}, bad = [];
     for (const k of C.KEYS) { const t = $('m-' + k).value, n = C.parseNum(t); per100[k] = n; if (t.trim() && (n === null || n > (k === 'kcal' ? 905 : 100))) bad.push(C.LABELS[k].replace('di cui ', '')); }
     per100.kcal ??= C.kcalFromMacros(per100);
-    const msg = !name ? 'Scrivi il nome.' : bad.length ? `Controlla: ${bad.join(', ')}.` : per100.kcal == null ? 'Servono le calorie, oppure grassi, carboidrati e proteine.' : '';
+    const typed = isNew ? $('m-code').value.trim() : '', code = isNew ? C.normCode(typed) : known;
+    const msg = !name ? 'Scrivi il nome.' : bad.length ? `Controlla: ${bad.join(', ')}.` : per100.kcal == null ? 'Servono le calorie, oppure grassi, carboidrati e proteine.' : typed && !code ? 'Il codice a barre non è corretto: controlla le cifre o lascialo vuoto.' : '';
     if (msg) { err.textContent = msg; err.hidden = false; return err.scrollIntoView({ block: 'center' }); }
-    openFood({ name, brand: $('m-brand').value.trim(), unit, per100, source: 'manual', portion: f.portion ?? 100, amount: f.amount, ...(code ? { code } : {}) }, { entry: old && { ...old, amount: f.amount ?? old.amount } });
-  } }, code && h('p', { class: 'muted' }, `Codice ${code}: la prossima volta lo riconoscerò.`),
-    h('div', { class: 'grid' }, field('m-name', 'Nome', f.name), field('m-brand', 'Marca', f.brand)), h('p', { style: 'margin:16px 0 0' }, 'Valori scritti sull’etichetta, per 100:'),
+    const own = code ? null : f.own ?? (isNew ? newId() : null);
+    const food = { name, brand: $('m-brand').value.trim(), unit, per100, source: 'manual', portion: f.portion ?? 100, ...(code ? { code } : own ? { own } : {}) };
+    // Un prodotto nuovo resta salvato anche se poi non lo aggiungi al diario.
+    if (isNew || S.foods[own]) { remember({ ...food, at: Date.now() }); toast('Prodotto salvato.'); }
+    pendingCode = null;
+    openFood({ ...food, amount: f.amount }, { entry: old && { ...old, amount: f.amount ?? old.amount } });
+  } }, isNew ? h('p', { class: 'muted' }, 'Lo ritrovi cercandolo per nome o, se scrivi il codice, scansionandolo.') : known && h('p', { class: 'muted' }, `Codice ${known}: la prossima volta lo riconoscerò.`),
+    h('div', { class: 'grid' }, field('m-name', 'Nome', f.name), field('m-brand', 'Marca', f.brand)), isNew && h('div', { style: 'margin-top:12px' }, field('m-code', 'Codice a barre (facoltativo)', known, { inputmode: 'numeric', maxlength: 18 })), h('p', { style: 'margin:16px 0 0' }, 'Valori scritti sull’etichetta, per 100:'),
     chips([['g', 'grammi'], ['ml', 'millilitri']], unit, (x) => { unit = x; }),
-    h('div', { class: 'grid' }, C.KEYS.map((k) => numField('m-' + k, `${C.LABELS[k]}, ${k === 'kcal' ? 'kcal' : 'g'}`, v[k]))), err, h('button', { class: 'go wide' }, 'Continua')));
+    h('div', { class: 'grid' }, C.KEYS.map((k) => numField('m-' + k, `${C.LABELS[k]}, ${k === 'kcal' ? 'kcal' : 'g'}`, v[k]))), err, h('button', { class: 'go wide' }, isNew ? 'Salva il prodotto' : 'Continua')));
 }
 
 /* ================= avvio ================= */
