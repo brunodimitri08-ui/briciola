@@ -46,8 +46,11 @@ nav button[aria-current]{color:var(--go)}
 .macros small{display:block}
 .track{height:5px;background:var(--line);margin-top:6px}
 .track i{display:block;height:100%;max-width:100%}
-.shoot{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:10px;margin-bottom:24px}
-.shoot button{min-height:58px;font-size:17px}
+.shoot{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:10px;margin-bottom:24px}
+.shoot button{min-height:58px;font-size:16px;padding-inline:6px}
+.again{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}
+.again .item{flex:1;border:0}
+.again .go{flex:none;width:44px;padding:0;font-size:22px;line-height:1}
 .meal{margin-top:26px}
 .meal header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--ink);padding-bottom:8px}
 .meal h3::before{content:"";display:inline-block;width:6px;height:18px;margin-right:10px;vertical-align:-3px;background:var(--c)}

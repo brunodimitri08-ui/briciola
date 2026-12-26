@@ -151,7 +151,7 @@ function diario() {
     dayBars(byMeal, t.kcal),
     h('div', { class: 'row apart' }, h('span', {}, `${eaten} mangiate`), h('span', { class: 'muted' }, `Obiettivo ${t.kcal}`)),
     h('div', { class: 'macros' }, macro('Proteine', 'protein', 'pranzo'), macro('Carboidrati', 'carbs', 'colazione'), macro('Grassi', 'fat', 'grassi')),
-    h('div', { class: 'shoot' }, btn('Scansiona', 'go', openPhoto), btn('Cerca', '', () => openSearch())),
+    h('div', { class: 'shoot' }, btn('Scansiona', 'go', openPhoto), btn('Storico', '', openHistory), btn('Cerca', '', () => openSearch())),
     !C.validProfile(S.profile) && h('p', { class: 'muted' }, '2000 calorie è un valore generico. ', btn('Calcola il mio obiettivo', 'ghost', () => go('profilo'))),
     !list.length && h('p', { class: 'muted' }, sample ? 'Nessun alimento per questo giorno. Fotografa un codice a barre, un’etichetta o il piatto.' : 'Nessun alimento per questo giorno. Scansiona un codice a barre oppure cerca per nome.'),
     ...C.MEALS.map(([m, label]) => {
@@ -361,13 +361,32 @@ function notFound(code) {
     btn('Aggiungi questo prodotto', sample ? 'wide' : 'go wide', () => openManual()), btn('Cerca per nome', 'wide', () => openSearch()));
 }
 
+/** Tutto ciò che è stato segnato almeno una volta, dall'ultimo usato, con l'ultima quantità. */
+function history() {
+  const all = Object.keys(S.days).flatMap(entriesOf).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  return [...new Map(all.map((e) => { const k = e.code || e.own || e.name + '|' + e.brand; return [k, { ...e, ...(S.foods[k] && { ...S.foods[k], amount: e.amount, at: e.at }) }]; })).values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+}
+const strip = ({ id, meal, amount, at, ...f }) => ({ ...f, portion: amount ?? f.portion });
+function openHistory() {
+  const all = history(), out = h('div'), meal = C.mealNow(), mealName = C.MEALS.find(([m]) => m === meal)[1].toLowerCase();
+  if (!all.length) return open('Storico', h('p', {}, 'Qui ritrovi i prodotti già segnati nel diario, per aggiungerli di nuovo senza scansionarli.'), btn('Scansiona', 'go wide', openPhoto), btn('Cerca per nome', 'wide', () => openSearch()));
+  const show = (q) => {
+    const hits = C.filter(all, q);
+    out.replaceChildren(...hits.slice(0, 100).map((e) => h('div', { class: 'again' },
+      foodRow(e, C.scale(e.per100, e.amount).kcal, `${e.brand ? e.brand + ', ' : ''}${C.fmt(e.amount)} ${e.unit}`, () => openFood(strip(e))),
+      btn('+', 'go', () => { putEntries(S.day, { [newId()]: entry(e, meal, e.amount) }); close(); toast(`${e.name}: aggiunto a ${mealName}.`); }, { 'aria-label': `Aggiungi ${e.name}, ${C.fmt(e.amount)} ${e.unit}, a ${mealName}` }))),
+      hits.length ? '' : h('p', { class: 'muted', style: 'margin-top:16px' }, 'Nessun prodotto con questo nome nello storico.'));
+  };
+  open('Storico', h('p', { class: 'muted' }, `Tocca + per aggiungere a ${mealName} la stessa quantità dell’ultima volta, oppure il nome per cambiarla.`),
+    field('h-q', 'Filtra per nome o marca', '', { type: 'search', oninput: (e) => show(e.target.value) }), out);
+  show('');
+}
+
 function openSearch() {
   const out = h('div', { 'aria-live': 'polite' }); let n = 0, timer;
-  const recent = [...new Map(Object.keys(S.days).sort().flatMap(entriesOf).map((e) => [e.name + e.brand, e])).values()].reverse().slice(0, 15);
   const own = mine(), names = new Set(own.map((f) => f.name + f.brand));
-  const strip = ({ id, meal, amount, at, ...f }) => ({ ...f, portion: amount ?? f.portion });
   const line = (f) => foodRow(f, f.per100.kcal, `${f.brand ? f.brand + ', ' : ''}per 100 ${f.unit}`, () => openFood(f));
-  const others = recent.filter((e) => !names.has(e.name + e.brand));
+  const past = history().filter((e) => !names.has(e.name + e.brand)), others = past.slice(0, 15);
   const idle = () => out.replaceChildren(
     ...(own.length ? [h('h3', { style: 'margin:18px 0 6px' }, 'I miei prodotti'), ...own.slice(0, 15).map((f) => line(strip(f)))] : []),
     ...(others.length ? [h('h3', { style: 'margin:18px 0 6px' }, 'Recenti'), ...others.map((e) => line(strip(e)))] : []), btn('Aggiungi un prodotto a mano', 'wide', () => openManual()));
@@ -376,8 +395,8 @@ function openSearch() {
     const q = $('q').value.trim(), my = ++n;
     if (q.length < 2) return idle();
     try {
-      const found = C.filter(own, q).map(strip), codes = new Set(found.map((f) => f.code).filter(Boolean));
-      const hits = [...found, ...(await C.search(q)).filter((f) => !codes.has(f.code))];
+      const found = C.filter([...own, ...past], q).map(strip), seen = new Set(found.flatMap((f) => [f.code, f.name + f.brand]).filter(Boolean));
+      const hits = [...found, ...(await C.search(q)).filter((f) => !seen.has(f.code) && !seen.has(f.name + f.brand))];
       if (my !== n) return;
       out.replaceChildren(...hits.map(line), !hits.length ? h('p', { class: 'muted', style: 'margin-top:16px' }, 'Nessun risultato nel catalogo.') : '',
         limits?.webSearch ? btn(`Cerca «${q}» sul web`, 'wide', () => webSearch(q)) : '', btn('Aggiungi un prodotto a mano', 'wide', () => openManual({ name: q })));
