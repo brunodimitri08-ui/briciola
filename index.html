@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Briciola</title>
+<meta name="description" content="Diario delle calorie da telefono: fotografa il codice a barre di un prodotto e ottieni i valori nutrizionali. Senza registrazione.">
+<meta name="theme-color" content="#0f1512">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main id="view"><p class="muted">Apro il diario…</p></main>
+<nav id="tabs" aria-label="Sezioni">
+  <button data-tab="diario">Diario</button>
+  <button data-tab="andamento">Andamento</button>
+  <button data-tab="profilo">Profilo</button>
+</nav>
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <header><h2 id="sheet-title"></h2><button id="sheet-close" class="ghost">Chiudi</button></header>
+  <div id="sheet-body"></div>
+</dialog>
+<input id="shot" type="file" accept="image/*" capture="environment" hidden>
+<input id="pick" type="file" accept="image/*" hidden>
+<div id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.23.0/umd/index.min.js" async></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
